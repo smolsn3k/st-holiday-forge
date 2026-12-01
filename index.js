@@ -19,7 +19,7 @@ const ES_FALLBACK = {};
 const ES = () => getContext().extensionSettings || extMod?.extension_settings || ES_FALLBACK;
 const saveSettingsDebounced = () => { (getContext().saveSettingsDebounced || stModule?.saveSettingsDebounced)?.(); };
 
-const VERSION = '1.15.0';
+const VERSION = '1.16.0';
 const MODULE = 'holidayForge';
 const META = 'holidayForge';
 const PROMPT_KEY = 'HOLIDAY_FORGE';
@@ -133,6 +133,7 @@ const DEFAULTS = {
     dateFollow: 'local',
     dateAiEvery: 10,
     horaeSync: true,
+    tagSync: true,
     timeTrack: 'ai',
     timeEvery: 1,
     dateTags: 'RP_DATE, STORY_DATE',
@@ -215,9 +216,9 @@ const L = {
         bd_added: (p) => `Birthday added: ${p}`, bd_updated: (p) => `Birthday updated: ${p}`, src_card: '<i class="fa-solid fa-id-card"></i> card',
         hr_ok: (l) => `Understood as: ${l}`, hr_bad: 'Could not read this as a date. Copy the Diagnostics and send them to the developer so this format can be added.',
         hr_sync: 'Sync with Horae now', hr_synced: 'Date updated from Horae', hr_same: 'The date already matches Horae',
-        hr_opt: 'Follow Horae and the date tags in messages (RP_DATE)',
-        dp_opt: 'If Horae and a date tag disagree', dp_horae: 'trust Horae first, tags as a fallback', dp_tag: 'trust the date tag first, Horae as a fallback',
-        tg_names: 'Date tag names (comma separated)', tg_none: 'No date tag found in the recent messages.',
+        hr_opt: 'Follow the Horae extension’s date', tg_opt: 'Follow custom date tags in messages (works without Horae)',
+        dp_opt: 'If Horae and a date tag disagree (needs both options on)', dp_horae: 'trust Horae first, tags as a fallback', dp_tag: 'trust the date tag first, Horae as a fallback',
+        tg_names: 'Date tag names (comma separated). Reads [NAME: date], <!-- NAME: date --> and <NAME>date</NAME>', tg_none: 'No date tag found in the recent messages.',
         tg_found: (l, ago) => `Date tag found (${ago} message${ago === 1 ? '' : 's'} back): ${l}`, ds_tag: 'from date tag',
         hr_opt_old: 'Follow the Horae extension’s date when Horae is active', hr_none: 'Horae: not detected', hr_disabled: (v) => `Horae ${v}: installed but switched off`,
         hr_found: (v, d) => `Horae ${v} is active. Its current date: ${d}`, hr_hint: 'Horae keeps its own story timeline. When it is active, Holiday Forge takes the date and time from it (it has priority over reading the chat text) and falls back to the chat only if Horae has no readable date.',
@@ -330,9 +331,9 @@ const L = {
         bd_added: (p) => `День рождения добавлен: ${p}`, bd_updated: (p) => `День рождения обновлён: ${p}`, src_card: '<i class="fa-solid fa-id-card"></i> карточка',
         hr_ok: (l) => `Распознано как: ${l}`, hr_bad: 'Не удалось прочитать это как дату. Скопируйте диагностику и отправьте разработчику, чтобы добавить этот формат.',
         hr_sync: 'Синхронизировать с Horae сейчас', hr_synced: 'Дата обновлена из Horae', hr_same: 'Дата уже совпадает с Horae',
-        hr_opt: 'Следовать за Horae и тегами даты в сообщениях (RP_DATE)',
-        dp_opt: 'Если Horae и тег даты расходятся', dp_horae: 'сначала Horae, теги как запасной вариант', dp_tag: 'сначала тег даты, Horae как запасной вариант',
-        tg_names: 'Названия тегов даты (через запятую)', tg_none: 'В последних сообщениях тег даты не найден.',
+        hr_opt: 'Следовать за датой расширения Horae', tg_opt: 'Следовать за своими тегами даты в сообщениях (работает без Horae)',
+        dp_opt: 'Если Horae и тег даты расходятся (нужны обе опции)', dp_horae: 'сначала Horae, теги как запасной вариант', dp_tag: 'сначала тег даты, Horae как запасной вариант',
+        tg_names: 'Названия тегов даты (через запятую). Читает [ИМЯ: дата], <!-- ИМЯ: дата --> и <ИМЯ>дата</ИМЯ>', tg_none: 'В последних сообщениях тег даты не найден.',
         tg_found: (l, ago) => `Тег даты найден (сообщений назад: ${ago}): ${l}`, ds_tag: 'по тегу даты',
         hr_opt_old: 'Следовать за датой расширения Horae, если Horae активно', hr_none: 'Horae: не найдено', hr_disabled: (v) => `Horae ${v}: установлено, но выключено`,
         hr_found: (v, d) => `Horae ${v} активно. Текущая дата в нём: ${d}`, hr_hint: 'Horae ведёт свою временную шкалу истории. Когда оно активно, Holiday Forge берёт дату и время из него (приоритет выше, чем у чтения текста чата) и возвращается к чату, только если у Horae нет понятной даты.',
@@ -422,9 +423,11 @@ function S() {
     const root = ES();
     if (root[MODULE] && root[MODULE] === sCache) return sCache;
     const s = (root[MODULE] ??= {});
+    const hadTagSync = 'tagSync' in s;
     for (const k of Object.keys(DEFAULTS)) {
         if (!(k in s)) s[k] = structuredClone(DEFAULTS[k]);
     }
+    if (!hadTagSync) s.tagSync = !!s.horaeSync; // before 1.16 date tags followed the Horae switch
     if (!Object.keys(s.profiles).length) s.profiles.default = newProfile('default', 'Default world');
     if (!s.profiles[s.defaultProfile]) s.defaultProfile = Object.keys(s.profiles)[0];
     sCache = s;
@@ -1841,6 +1844,7 @@ function viewSettings() {
             ${ttStatusHtml()}
             <div class="hf-sub">${t('tt_hint')}</div>
             ${chk('horaeSync', t('hr_opt'))}
+            ${chk('tagSync', t('tg_opt'))}
             ${sel('datePriority', t('dp_opt'), [['horae', t('dp_horae')], ['tag', t('dp_tag')]])}
             <label>${t('tg_names')}<input class="text_pole" data-set="dateTags" value="${esc(s.dateTags)}"></label>
             ${tagStatusHtml()}
@@ -3046,7 +3050,9 @@ function tagRegex() {
     const key = names.join('|');
     let rx = tagRxCache.get(key);
     if (!rx) {
-        rx = new RegExp(`(?:${names.map(reEsc).join('|')})\\s*[:：=]\\s*(.+?)\\s*(?:\\]|-->|[\\r\\n]|$)`, 'gi');
+        const alt = names.map(reEsc).join('|');
+        // [NAME: value], <!-- NAME: value -->, NAME=value, or an XML-style <NAME>value</NAME>
+        rx = new RegExp(`(?:${alt})\\s*[:：=]\\s*(.+?)\\s*(?:\\]|-->|[\\r\\n]|$)|<\\s*(?:${alt})\\s*>\\s*([\\s\\S]+?)\\s*<\\s*\\/\\s*(?:${alt})\\s*>`, 'gi');
         tagRxCache.set(key, rx);
     }
     rx.lastIndex = 0;
@@ -3059,8 +3065,9 @@ function tagDate(text, cal) {
     const str = String(text);
     let found = null;
     for (const x of str.matchAll(tagRegex())) {
-        const hit = parseHoraeDate({ date: x[1], time: '', abs: '' }, cal);
-        if (hit) found = { ...hit, raw: x[1].trim() };
+        const val = (x[1] ?? x[2] ?? '').trim();
+        const hit = val ? parseHoraeDate({ date: val, time: '', abs: '' }, cal) : null;
+        if (hit) found = { ...hit, raw: val };
     }
     if (found) return found;
     const hb = /<horae>([\s\S]*?)<\/horae>/i.exec(str);
@@ -3090,7 +3097,7 @@ let tagSig = '';
  *  Like Horae, a tag only moves the clock when it is new or changed, so a manual correction is not undone by the next re-check. */
 function followTags(limit, force = false) {
     const s = S();
-    if (!s.enabled || !s.horaeSync || !hasChat() || !C()) return null;
+    if (!s.enabled || !s.tagSync || !hasChat() || !C()) return null;
     const f = latestTag(limit);
     if (!f) return null;
     const sig = `${chatIdNow()}|${f.idx}|${f.hit.raw}`;
@@ -3209,7 +3216,7 @@ function externalSourceLive() {
     const cal = nowParts().cal;
     const last = chatList(getContext().chat).slice(-1)[0];
     if (last) {
-        if (s.horaeSync && tagDate(last.mes, cal)) return true;
+        if (s.tagSync && tagDate(last.mes, cal)) return true;
         if (localDate(last.mes, cal)) return true;
     }
     if (s.horaeSync) {
@@ -3411,7 +3418,9 @@ jQuery(async () => {
         ['MESSAGE_SWIPED', 'MESSAGE_EDITED', 'MESSAGE_DELETED'].forEach((n) => on(n, () => { scheduleFollow(false); scheduleHoraeRecheck(); }));
         try { es.on('horae:settingsChanged', () => { if (followHorae(true) === 'applied') { refreshAll(); toastToday(); } if (ui.open) renderBody(); }); } catch { /* Horae not installed */ }
         setInterval(() => { // safety net in case Horae finishes after our checks
-            if (document.hidden || !S().horaeSync || !globalThis.Horae) return;
+            if (document.hidden) return;
+            const st = S();
+            if (!(st.horaeSync && globalThis.Horae) && !st.tagSync) return;
             if (followAny(false, false) === 'applied') { refreshAll(); toastToday(); }
         }, 4000);
         on('GENERATION_STARTED', (type, _params, dryRun) => {
